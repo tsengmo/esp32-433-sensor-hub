@@ -1,2 +1,506 @@
-<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><title>433 感測總覽</title></head>
-<body><h1>433 感測總覽（模擬資料）</h1><p>溫濕度／門窗／漏水／TPMS 卡片待接 MQTT。</p></body></html>
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>433 感測總覽 — ESP32 433 Sensor Hub</title>
+<!--
+  ESP32 433 Sensor Hub dashboard（單檔）
+  - MQTT over WebSocket: wss://broker.emqx.io:8084/mqtt，訂閱 433hub/#
+  - 模擬模式預設開啟（無硬體也能看介面），關閉後連真實 broker。
+  - 歷史折線圖 canvas 自繪，無圖表函式庫相依；唯一外部相依為
+    CDN 的 mqtt.js（離線開啟時模擬模式仍可運作，真實模式需網路）。
+  驗證狀態：模擬模式可跑；真實 MQTT 尚未接實機 hub 驗證。
+-->
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+  :root{
+    --bg:#f4f6f8; --surface:#ffffff; --surface2:#eef1f4;
+    --text:#1b2430; --muted:#64707d; --border:#d9e0e7;
+    --accent:#0e7c86; --accent-text:#ffffff;
+    --ok:#1a9e54; --warn:#d98a00; --alarm:#d93636; --info:#2b6cb0;
+    --shadow:0 1px 3px rgba(20,30,40,.10),0 4px 14px rgba(20,30,40,.06);
+  }
+  html[data-theme="dark"]{
+    --bg:#11161c; --surface:#1a212b; --surface2:#232d3a;
+    --text:#e6edf3; --muted:#93a3b3; --border:#2e3a47;
+    --accent:#2bb3c0; --accent-text:#08222a;
+    --ok:#3ecf7a; --warn:#f0a832; --alarm:#ff6b6b; --info:#6db3f2;
+    --shadow:0 1px 3px rgba(0,0,0,.4),0 4px 14px rgba(0,0,0,.3);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;
+    line-height:1.5}
+  header{position:sticky;top:0;z-index:10;background:var(--surface);
+    border-bottom:1px solid var(--border)}
+  .bar{max-width:1180px;margin:0 auto;padding:12px 16px;
+    display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+  .bar h1{font-size:19px;margin:0;display:flex;align-items:center;gap:9px}
+  .bar h1 svg{color:var(--accent)}
+  .spacer{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;
+    border-radius:999px;background:var(--surface2);color:var(--muted);
+    font-size:13px;border:1px solid var(--border)}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--muted)}
+  .dot.on{background:var(--ok)} .dot.sim{background:var(--warn)}
+  button{font:inherit;cursor:pointer;border:1px solid var(--border);
+    background:var(--surface);color:var(--text);border-radius:9px;
+    padding:6px 13px;font-size:14px}
+  button:hover{border-color:var(--accent)}
+  button.active{background:var(--accent);color:var(--accent-text);
+    border-color:var(--accent)}
+  main{max-width:1180px;margin:0 auto;padding:16px}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+    gap:12px;margin-bottom:16px}
+  .stat{background:var(--surface);border:1px solid var(--border);
+    border-radius:14px;padding:12px 16px;box-shadow:var(--shadow)}
+  .stat .k{font-size:12.5px;color:var(--muted)}
+  .stat .v{font-size:24px;font-weight:700}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));
+    gap:14px}
+  .card{background:var(--surface);border:1px solid var(--border);
+    border-radius:16px;padding:16px;box-shadow:var(--shadow);
+    display:flex;flex-direction:column;gap:8px;min-height:168px}
+  .card.alarm{border-color:var(--alarm);
+    box-shadow:0 0 0 2px var(--alarm) inset,var(--shadow)}
+  .card .head{display:flex;align-items:center;gap:10px}
+  .icon{width:42px;height:42px;border-radius:12px;flex:none;
+    background:var(--surface2);color:var(--accent);
+    display:flex;align-items:center;justify-content:center}
+  .card.alarm .icon{color:var(--alarm)}
+  .card .title{font-weight:700;font-size:15.5px}
+  .card .sub{font-size:12.5px;color:var(--muted)}
+  .big{font-size:34px;font-weight:800;line-height:1.15}
+  .big small{font-size:15px;font-weight:600;color:var(--muted)}
+  .rows{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:14px}
+  .rows .k{color:var(--muted);font-size:12.5px}
+  .foot{margin-top:auto;display:flex;justify-content:space-between;
+    font-size:12px;color:var(--muted);border-top:1px dashed var(--border);
+    padding-top:8px}
+  .badge{display:inline-block;padding:1px 9px;border-radius:999px;
+    font-size:12.5px;font-weight:700}
+  .badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+  .badge.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+  .badge.alarm{background:color-mix(in srgb,var(--alarm) 16%,transparent);color:var(--alarm)}
+  .badge.info{background:color-mix(in srgb,var(--info) 16%,transparent);color:var(--info)}
+  section.panel{background:var(--surface);border:1px solid var(--border);
+    border-radius:16px;padding:16px;box-shadow:var(--shadow);margin-top:16px}
+  section.panel h2{margin:0 0 4px;font-size:16px}
+  section.panel p{margin:0 0 10px;color:var(--muted);font-size:13.5px}
+  canvas#chart{width:100%;height:260px;display:block}
+  .legend{display:flex;gap:18px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+  .legend i{display:inline-block;width:18px;height:3px;border-radius:2px;
+    vertical-align:middle;margin-right:6px}
+  .empty{color:var(--muted);text-align:center;padding:44px 12px;
+    border:1.5px dashed var(--border);border-radius:16px}
+  footer{max-width:1180px;margin:0 auto;padding:6px 16px 28px;
+    color:var(--muted);font-size:12.5px}
+  code{background:var(--surface2);padding:1px 6px;border-radius:6px;
+    font-size:12.5px}
+  @media (max-width:560px){
+    .big{font-size:29px}
+    canvas#chart{height:210px}
+    .bar h1{font-size:17px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+      433 感測總覽
+    </h1>
+    <span class="pill"><span class="dot sim" id="connDot"></span><span id="connText">模擬模式</span></span>
+    <div class="spacer"></div>
+    <button id="simBtn" class="active" type="button">模擬模式：開</button>
+    <button id="themeBtn" type="button">深色</button>
+  </div>
+</header>
+
+<main>
+  <div class="stats">
+    <div class="stat"><div class="k">裝置數量</div><div class="v" id="statDevices">0</div></div>
+    <div class="stat"><div class="k">警報中</div><div class="v" id="statAlarms">0</div></div>
+    <div class="stat"><div class="k">收到訊息</div><div class="v" id="statMsgs">0</div></div>
+    <div class="stat"><div class="k">最後更新</div><div class="v" id="statLast" style="font-size:19px;padding-top:5px">—</div></div>
+  </div>
+
+  <div class="grid" id="cards"></div>
+  <div class="empty" id="empty" hidden>
+    尚無裝置資料。關閉模擬模式後將連線 <code>wss://broker.emqx.io:8084/mqtt</code>
+    訂閱 <code>433hub/#</code>，等 hub 上報感測器封包。
+  </div>
+
+  <section class="panel">
+    <h2>溫濕度歷史</h2>
+    <p id="chartNote">顯示第一台溫濕度裝置（thermo）的溫度與濕度趨勢，保留最近 120 筆。</p>
+    <canvas id="chart"></canvas>
+    <div class="legend">
+      <span><i style="background:#e4572e"></i>溫度 °C</span>
+      <span><i style="background:#2b6cb0"></i>濕度 %RH</span>
+    </div>
+  </section>
+</main>
+
+<footer>
+  ESP32 433 Sensor Hub — topic 格式 <code>433hub/&lt;type&gt;/&lt;id&gt;</code>，
+  payload 為 JSON（含 hub / rssi / ts）。EV1527 門窗/漏水卡片顯示原始 data code，
+  開/關對應需實機觸發後確認。TPMS 為規劃中（需 FSK），卡片僅模擬示範。
+</footer>
+
+<script>
+"use strict";
+/* ================= 狀態 ================= */
+const devices = new Map();   // key: type/id -> {type,id,data,lastSeen,history[]}
+let msgCount = 0;
+let simOn = true;            // 模擬模式預設開
+let mqttClient = null;
+let simTimer = null;
+
+/* ================= 圖示（inline SVG） ================= */
+const ICONS = {
+  thermo:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 4a2 2 0 1 0-4 0v9.3a4.5 4.5 0 1 0 4 0z"/><circle cx="12" cy="17.5" r="1.8" fill="currentColor" stroke="none"/></svg>',
+  door:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 21V4a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v17"/><path d="M3 21h18"/><circle cx="13" cy="12" r="1.2" fill="currentColor" stroke="none"/></svg>',
+  leak:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5c3.2 4 6 7.3 6 10.5a6 6 0 1 1-12 0C6 10.8 8.8 7.5 12 3.5z"/></svg>',
+  tpms:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3"/></svg>',
+  ev1527:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="6" y="7" width="12" height="13" rx="2"/><path d="M12 7V3.5M9.5 12h.01M14.5 12h.01M9.5 16h5"/></svg>',
+  unknown:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h4l2.5-6 4 12L16 12h5"/></svg>',
+  hub:'<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 7V4M14 7V4M10 20v-3M14 20v-3M7 10H4M7 14H4M20 10h-3M20 14h-3"/></svg>'
+};
+const TYPE_LABEL = {thermo:"溫濕度", door:"門窗", leak:"漏水",
+  tpms:"TPMS 胎壓", ev1527:"EV1527 裝置", unknown:"未知協定", hub:"Hub"};
+
+/* ================= 資料進入口（模擬與 MQTT 共用） ================= */
+function ingest(type, id, data){
+  const key = type + "/" + id;
+  let dev = devices.get(key);
+  if(!dev){ dev = {type, id, data:{}, lastSeen:0, history:[]}; devices.set(key, dev); }
+  dev.data = data;
+  dev.lastSeen = Date.now();
+  msgCount++;
+  if(type === "thermo" && typeof data.temp_c === "number"){
+    dev.history.push({t:Date.now(), temp:data.temp_c, hum:data.humidity});
+    if(dev.history.length > 120) dev.history.shift();
+  }
+  render();
+}
+
+function isAlarm(dev){
+  const d = dev.data;
+  if(dev.type === "leak") return d.state === "alarm" || d.leak === true;
+  if(dev.type === "door") return d.state === "open";
+  if(dev.type === "tpms") return d.alarm === true ||
+    (typeof d.pressure_kpa === "number" && d.pressure_kpa < 180);
+  return false;
+}
+
+function esc(s){
+  return String(s).replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+function fmtTime(ts){
+  const d = new Date(ts);
+  return d.toLocaleTimeString("zh-TW",{hour12:false});
+}
+function agoText(ts){
+  const s = Math.max(0, Math.round((Date.now()-ts)/1000));
+  if(s < 5) return "剛剛";
+  if(s < 60) return s + " 秒前";
+  if(s < 3600) return Math.round(s/60) + " 分鐘前";
+  return Math.round(s/3600) + " 小時前";
+}
+
+/* ================= 卡片渲染 ================= */
+function cardBody(dev){
+  const d = dev.data;
+  switch(dev.type){
+    case "thermo": return `
+      <div class="big">${Number(d.temp_c).toFixed(1)}<small> °C</small></div>
+      <div class="rows">
+        <div><div class="k">濕度</div>${d.humidity ?? "—"} %RH</div>
+        <div><div class="k">通道</div>CH ${d.channel ?? "—"}</div>
+        <div><div class="k">電池</div>${d.battery_ok === false
+          ? '<span class="badge warn">低電量</span>'
+          : '<span class="badge ok">正常</span>'}</div>
+        <div><div class="k">協定</div>${esc(d.protocol ?? "nexus36")}</div>
+      </div>`;
+    case "door": {
+      const open = d.state === "open";
+      return `<div class="big">${open ? "開啟" : "關閉"}</div>
+        <div>${open ? '<span class="badge alarm">門窗開啟</span>'
+                    : '<span class="badge ok">已關閉</span>'}</div>`;
+    }
+    case "leak": {
+      const alarm = isAlarm(dev);
+      return `<div class="big">${alarm ? "漏水！" : "乾燥"}</div>
+        <div>${alarm ? '<span class="badge alarm">偵測到水</span>'
+                     : '<span class="badge ok">正常</span>'}</div>`;
+    }
+    case "ev1527": return `
+      <div class="big">code ${esc(d.data_hex ?? d.data ?? "—")}</div>
+      <div class="rows">
+        <div><div class="k">完整碼</div>${esc(d.code ?? "—")}</div>
+        <div><div class="k">T 寬度</div>${d.t_us ?? "—"} µs</div>
+      </div>
+      <div class="sub">門窗/漏水狀態對應待實機觸發確認 data code</div>`;
+    case "tpms": return `
+      <div class="big">${d.pressure_kpa ?? "—"}<small> kPa</small></div>
+      <div class="rows">
+        <div><div class="k">胎溫</div>${d.temp_c ?? "—"} °C</div>
+        <div><div class="k">位置</div>${esc(d.position ?? "—")}</div>
+        <div><div class="k">電池</div>${d.battery_ok === false
+          ? '<span class="badge warn">低電量</span>'
+          : '<span class="badge ok">正常</span>'}</div>
+        <div><div class="k">狀態</div>${isAlarm(dev)
+          ? '<span class="badge alarm">胎壓異常</span>'
+          : '<span class="badge ok">正常</span>'}</div>
+      </div>`;
+    case "unknown": return `
+      <div class="big">${d.pulse_count ?? (d.pulses_us||[]).length}<small> 段脈衝</small></div>
+      <div class="sub">原始脈衝已上報，可離線對照 rtl_433 新增解碼器</div>
+      <div class="sub" style="word-break:break-all">${
+        esc((d.pulses_us||[]).slice(0,14).join(", "))}${(d.pulses_us||[]).length>14?" …":""}</div>`;
+    case "hub": return `
+      <div class="big">${esc(d.status ?? "online")}</div>
+      <div class="sub">hub 狀態（LWT）</div>`;
+    default: return `<div class="sub" style="word-break:break-all">${esc(JSON.stringify(d))}</div>`;
+  }
+}
+
+function render(){
+  const grid = document.getElementById("cards");
+  const list = [...devices.values()]
+    .sort((a,b) => (isAlarm(b)-isAlarm(a)) || (b.lastSeen-a.lastSeen));
+  document.getElementById("empty").hidden = list.length > 0;
+  grid.innerHTML = list.map(dev => `
+    <article class="card${isAlarm(dev) ? " alarm" : ""}">
+      <div class="head">
+        <div class="icon">${ICONS[dev.type] || ICONS.unknown}</div>
+        <div>
+          <div class="title">${TYPE_LABEL[dev.type] || esc(dev.type)}</div>
+          <div class="sub">id ${esc(dev.id)}${dev.data.hub ? " · hub " + esc(dev.data.hub) : ""}</div>
+        </div>
+      </div>
+      ${cardBody(dev)}
+      <div class="foot">
+        <span>${agoText(dev.lastSeen)} · ${fmtTime(dev.lastSeen)}</span>
+        <span>${typeof dev.data.rssi === "number" ? "RSSI " + dev.data.rssi + " dBm" : ""}</span>
+      </div>
+    </article>`).join("");
+
+  document.getElementById("statDevices").textContent = devices.size;
+  document.getElementById("statAlarms").textContent =
+    list.filter(isAlarm).length;
+  document.getElementById("statMsgs").textContent = msgCount;
+  document.getElementById("statLast").textContent =
+    list.length ? fmtTime(Math.max(...list.map(d => d.lastSeen))) : "—";
+  drawChart();
+}
+
+/* ================= 歷史折線圖（canvas 自繪） ================= */
+function drawChart(){
+  const canvas = document.getElementById("chart");
+  const dev = [...devices.values()].find(d => d.type === "thermo" && d.history.length > 1);
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if(canvas.width !== w*dpr){ canvas.width = w*dpr; canvas.height = h*dpr; }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  const css = getComputedStyle(document.documentElement);
+  const muted = css.getPropertyValue("--muted").trim();
+  const border = css.getPropertyValue("--border").trim();
+  ctx.font = "12px system-ui, sans-serif";
+
+  if(!dev){
+    ctx.fillStyle = muted;
+    ctx.fillText("尚無溫濕度歷史資料", 16, 28);
+    return;
+  }
+  document.getElementById("chartNote").textContent =
+    `溫濕度裝置 ${dev.id}：溫度與濕度趨勢（最近 ${dev.history.length} 筆）`;
+
+  const pad = {l:42, r:42, t:14, b:26};
+  const iw = w - pad.l - pad.r, ih = h - pad.t - pad.b;
+  const temps = dev.history.map(p => p.temp);
+  const hums  = dev.history.map(p => p.hum).filter(v => typeof v === "number");
+  const tMin = Math.floor(Math.min(...temps) - 1), tMax = Math.ceil(Math.max(...temps) + 1);
+  const hMin = Math.max(0, Math.floor(Math.min(...hums, 100) - 5));
+  const hMax = Math.min(100, Math.ceil(Math.max(...hums, 0) + 5));
+  const x = i => pad.l + (dev.history.length === 1 ? iw/2
+                          : iw * i / (dev.history.length - 1));
+  const yT = v => pad.t + ih * (1 - (v - tMin) / Math.max(1, tMax - tMin));
+  const yH = v => pad.t + ih * (1 - (v - hMin) / Math.max(1, hMax - hMin));
+
+  // 格線 + 左右軸標籤
+  ctx.strokeStyle = border; ctx.fillStyle = muted; ctx.lineWidth = 1;
+  for(let i = 0; i <= 4; i++){
+    const y = pad.t + ih * i / 4;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + iw, y); ctx.stroke();
+    ctx.textAlign = "right";
+    ctx.fillText((tMax - (tMax-tMin)*i/4).toFixed(0) + "°", pad.l - 6, y + 4);
+    ctx.textAlign = "left";
+    ctx.fillText((hMax - (hMax-hMin)*i/4).toFixed(0) + "%", pad.l + iw + 6, y + 4);
+  }
+  // 時間軸起訖
+  ctx.textAlign = "left";
+  ctx.fillText(fmtTime(dev.history[0].t), pad.l, h - 6);
+  ctx.textAlign = "right";
+  ctx.fillText(fmtTime(dev.history[dev.history.length-1].t), pad.l + iw, h - 6);
+
+  const line = (vals, yFn, color) => {
+    ctx.strokeStyle = color; ctx.lineWidth = 2.2;
+    ctx.lineJoin = "round"; ctx.beginPath();
+    let started = false;
+    vals.forEach((v,i) => {
+      if(typeof v !== "number") return;
+      const px = x(i), py = yFn(v);
+      if(!started){ ctx.moveTo(px,py); started = true; }
+      else ctx.lineTo(px,py);
+    });
+    ctx.stroke();
+    // 最後一點標記
+    for(let i = vals.length-1; i >= 0; i--){
+      if(typeof vals[i] === "number"){
+        ctx.fillStyle = color;
+        ctx.beginPath(); ctx.arc(x(i), yFn(vals[i]), 3.4, 0, Math.PI*2); ctx.fill();
+        break;
+      }
+    }
+  };
+  line(dev.history.map(p => p.temp), yT, "#e4572e");
+  line(dev.history.map(p => p.hum),  yH, "#2b6cb0");
+}
+window.addEventListener("resize", drawChart);
+
+/* ================= 模擬模式 ================= */
+const simState = {
+  temp: 26.4, hum: 61, doorOpen: false, leak: false,
+  tpms: [238, 235, 241, 232], tick: 0
+};
+function simStep(seedHistory){
+  simState.tick++;
+  const t = simState.tick;
+  simState.temp += Math.sin(t/6)*0.12 + (Math.random()-0.5)*0.15;
+  simState.hum  = Math.min(85, Math.max(40,
+    simState.hum + Math.cos(t/8)*0.5 + (Math.random()-0.5)*0.8));
+  const base = {hub:"SIM001", rssi:-62-Math.round(Math.random()*18),
+                ts:Math.floor(Date.now()/1000)};
+  ingest("thermo","3F",{...base, temp_c:+simState.temp.toFixed(1),
+    humidity:Math.round(simState.hum), channel:1,
+    battery_ok:true, forced:false, protocol:"nexus36"});
+  if(seedHistory || t % 3 === 0)
+    ingest("thermo","A7",{...base, temp_c:+(simState.temp-2.3).toFixed(1),
+      humidity:Math.round(simState.hum+6), channel:2,
+      battery_ok:false, forced:false, protocol:"nexus36"});
+  if(t % 9 === 0) simState.doorOpen = !simState.doorOpen;
+  ingest("door","D0101",{...base, state:simState.doorOpen ? "open" : "closed"});
+  ingest("leak","L2201",{...base, state:simState.leak ? "alarm" : "dry"});
+  ingest("ev1527","A1B2C",{...base, data:simState.doorOpen ? 10 : 14,
+    data_hex:simState.doorOpen ? "A" : "E",
+    code:"A1B2C" + (simState.doorOpen ? "A" : "E"), t_us:320,
+    protocol:"ev1527"});
+  const pos = ["左前","右前","左後","右後"];
+  simState.tpms.forEach((p,i) => {
+    if(seedHistory || t % 4 === i)
+      ingest("tpms","TPMS"+(i+1),{...base,
+        pressure_kpa:Math.round(p + Math.sin(t/10+i)*2),
+        temp_c:Math.round(31 + Math.sin(t/12+i)*3),
+        position:pos[i], battery_ok:true, alarm:false});
+  });
+  if(seedHistory || t % 15 === 0)
+    ingest("unknown","9E31C204",{...base, pulse_count:72,
+      pulses_us:[480,-960,480,-1920,480,-960,480,-3960,480,-960,480,-1920]});
+}
+function startSim(){
+  devices.clear(); msgCount = 0;
+  // 先灌一段歷史讓折線圖有東西看
+  for(let i = 0; i < 36; i++) simStep(true);
+  msgCount = 0;  // 種子資料不計入訊息數
+  render();
+  simTimer = setInterval(() => simStep(false), 3000);
+  setConn("sim", "模擬模式");
+}
+function stopSim(){
+  if(simTimer) clearInterval(simTimer);
+  simTimer = null;
+  devices.clear(); msgCount = 0;
+  render();
+}
+
+/* ================= MQTT 真實模式 ================= */
+function setConn(state, text){
+  const dot = document.getElementById("connDot");
+  dot.className = "dot" + (state === "on" ? " on" : state === "sim" ? " sim" : "");
+  document.getElementById("connText").textContent = text;
+}
+function startMqtt(){
+  if(typeof mqtt === "undefined"){
+    setConn("off", "mqtt.js 載入失敗（需網路連 CDN）");
+    return;
+  }
+  setConn("off", "連線 broker.emqx.io …");
+  mqttClient = mqtt.connect("wss://broker.emqx.io:8084/mqtt", {
+    clientId: "433hub-dashboard-" + Math.random().toString(16).slice(2, 10),
+    clean: true, connectTimeout: 8000, reconnectPeriod: 5000
+  });
+  mqttClient.on("connect", () => {
+    setConn("on", "已連線 broker.emqx.io");
+    mqttClient.subscribe("433hub/#", err => {
+      if(err) setConn("off", "訂閱失敗：" + err.message);
+    });
+  });
+  mqttClient.on("reconnect", () => setConn("off", "重新連線中 …"));
+  mqttClient.on("offline",   () => setConn("off", "離線"));
+  mqttClient.on("error", err => setConn("off", "錯誤：" + err.message));
+  mqttClient.on("message", (topic, payload) => {
+    // topic: 433hub/<type>/<id>[/status]
+    const parts = topic.split("/");
+    if(parts.length < 3 || parts[0] !== "433hub") return;
+    const type = parts[1], id = parts[2];
+    const text = payload.toString();
+    if(type === "hub" && parts[3] === "status"){
+      ingest("hub", id, {status:text});
+      return;
+    }
+    let data;
+    try { data = JSON.parse(text); }
+    catch(e){ data = {raw:text}; }
+    ingest(type, id, data);
+  });
+}
+function stopMqtt(){
+  if(mqttClient){ mqttClient.end(true); mqttClient = null; }
+}
+
+/* ================= UI 切換 ================= */
+const simBtn = document.getElementById("simBtn");
+simBtn.addEventListener("click", () => {
+  simOn = !simOn;
+  simBtn.textContent = "模擬模式：" + (simOn ? "開" : "關");
+  simBtn.classList.toggle("active", simOn);
+  if(simOn){ stopMqtt(); startSim(); }
+  else { stopSim(); startMqtt(); }
+});
+
+const themeBtn = document.getElementById("themeBtn");
+function applyTheme(dark){
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  themeBtn.textContent = dark ? "淺色" : "深色";
+  drawChart();
+}
+themeBtn.addEventListener("click", () =>
+  applyTheme(document.documentElement.dataset.theme !== "dark"));
+applyTheme(window.matchMedia &&
+  window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+// 「幾秒前」每 10 秒刷新一次
+setInterval(() => { if(devices.size) render(); }, 10000);
+
+/* 預設模擬模式開啟 */
+startSim();
+</script>
+</body>
+</html>
