@@ -4,6 +4,10 @@ ESP32 + CC1101 接收 433MHz 現成無線感測器（溫濕度、門窗、漏水
 解碼後 MQTT 上 dashboard 總覽。便宜、省電、不用每個感測器都連 Wi-Fi，
 感測器用市售子機（電池可用數月到數年）即可。
 
+> **硬體未製作，目前為示範數據。** ESP32 + CC1101 實機尚未製作／驗證，
+> dashboard 預設顯示的裝置卡片與數值皆為模擬示範，非真實量測；
+> 關閉示範數據（模擬）後才會連線 MQTT 等待真實 hub 上報。
+
 ## 下載
 - 最新版：https://github.com/tsengmo/esp32-433-sensor-hub/releases/latest
 - 所有版本：https://github.com/tsengmo/esp32-433-sensor-hub/releases
@@ -16,7 +20,7 @@ ESP32 + CC1101 接收 433MHz 現成無線感測器（溫濕度、門窗、漏水
   解碼器、未知協定原始脈衝上報、WiFiManager 配網、MQTT 發布與
   2 秒去重都已寫完，但尚未在實體 ESP32 + CC1101 + 感測器上跑過。
   AGC 門檻、脈衝容差、EV1527 開/關 code 對應都需實機校準。
-- **Dashboard：模擬模式可跑**（預設開啟，含裝置卡片、歷史折線圖、
+- **Dashboard：硬體未製作，目前為示範數據**（模擬模式預設開啟，頁面頂部有明確標示，含裝置卡片、歷史折線圖、
   深淺色、響應式版面）；真實 MQTT 模式已寫（WebSocket 連
   broker.emqx.io 訂閱 `433hub/#`），尚未接實機 hub 驗證。
 - 硬體清單為 2026-12-28 台灣電商查詢，型號/價格標示待確認處
@@ -70,7 +74,7 @@ ESP32 + CC1101 接收 433MHz 現成無線感測器（溫濕度、門窗、漏水
    WiFiManager、PubSubClient，選 ESP32 開發板燒錄。
 3. 連 AP「433Hub-Setup」配網（或改本機副本的佔位符寫死，
    勿 commit 真實密碼）。
-4. 瀏覽器開 `dashboard/index.html`，關閉模擬模式即連真實 broker。
+4. 瀏覽器開 `dashboard/index.html`（預設為示範數據，頁面頂部有「硬體未製作，目前為示範數據」標示），關閉示範數據（模擬）即連真實 broker。
 
 ## 授權
 MIT，見 LICENSE。

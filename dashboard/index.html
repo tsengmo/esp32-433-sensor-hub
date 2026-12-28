@@ -7,7 +7,7 @@
 <!--
   ESP32 433 Sensor Hub dashboard（單檔）
   - MQTT over WebSocket: wss://broker.emqx.io:8084/mqtt，訂閱 433hub/#
-  - 模擬模式預設開啟（無硬體也能看介面），關閉後連真實 broker。
+  - 硬體未製作，目前為示範數據：模擬模式預設開啟，關閉後才連真實 broker。
   - 歷史折線圖 canvas 自繪，無圖表函式庫相依；唯一外部相依為
     CDN 的 mqtt.js（離線開啟時模擬模式仍可運作，真實模式需網路）。
   驗證狀態：模擬模式可跑；真實 MQTT 尚未接實機 hub 驗證。
@@ -94,6 +94,10 @@
     vertical-align:middle;margin-right:6px}
   .empty{color:var(--muted);text-align:center;padding:44px 12px;
     border:1.5px dashed var(--border);border-radius:16px}
+  .demo-banner{background:#fff4d6;color:#7a5200;border-bottom:2px solid var(--warn);
+    text-align:center;padding:12px 16px;font-size:16px;font-weight:800;line-height:1.6}
+  .demo-banner small{display:block;font-size:13px;font-weight:600}
+  html[data-theme="dark"] .demo-banner{background:#3a2f10;color:#ffd97a}
   footer{max-width:1180px;margin:0 auto;padding:6px 16px 28px;
     color:var(--muted);font-size:12.5px}
   code{background:var(--surface2);padding:1px 6px;border-radius:6px;
@@ -106,15 +110,18 @@
 </style>
 </head>
 <body>
+<div class="demo-banner" role="alert">硬體未製作，目前為示範數據
+  <small>ESP32 + CC1101 實機尚未製作／驗證，頁面上的裝置卡片與數值皆為模擬示範，非真實量測；關閉模擬模式後才會連線 MQTT 等待真實 hub 上報。</small>
+</div>
 <header>
   <div class="bar">
     <h1>
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.9 19.1a10 10 0 0 1 0-14.2M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M19.1 4.9a10 10 0 0 1 0 14.2"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
       433 感測總覽
     </h1>
-    <span class="pill"><span class="dot sim" id="connDot"></span><span id="connText">模擬模式</span></span>
+    <span class="pill"><span class="dot sim" id="connDot"></span><span id="connText">示範數據（模擬）</span></span>
     <div class="spacer"></div>
-    <button id="simBtn" class="active" type="button">模擬模式：開</button>
+    <button id="simBtn" class="active" type="button">示範數據（模擬）：開</button>
     <button id="themeBtn" type="button">深色</button>
   </div>
 </header>
@@ -129,7 +136,7 @@
 
   <div class="grid" id="cards"></div>
   <div class="empty" id="empty" hidden>
-    尚無裝置資料。關閉模擬模式後將連線 <code>wss://broker.emqx.io:8084/mqtt</code>
+    尚無裝置資料（硬體未製作）。關閉示範數據（模擬）後將連線 <code>wss://broker.emqx.io:8084/mqtt</code>
     訂閱 <code>433hub/#</code>，等 hub 上報感測器封包。
   </div>
 
@@ -155,7 +162,7 @@
 /* ================= 狀態 ================= */
 const devices = new Map();   // key: type/id -> {type,id,data,lastSeen,history[]}
 let msgCount = 0;
-let simOn = true;            // 模擬模式預設開
+let simOn = true;            // 硬體未製作，示範數據（模擬）預設開
 let mqttClient = null;
 let simTimer = null;
 
@@ -421,7 +428,7 @@ function startSim(){
   msgCount = 0;  // 種子資料不計入訊息數
   render();
   simTimer = setInterval(() => simStep(false), 3000);
-  setConn("sim", "模擬模式");
+  setConn("sim", "示範數據（模擬）");
 }
 function stopSim(){
   if(simTimer) clearInterval(simTimer);
@@ -479,7 +486,7 @@ function stopMqtt(){
 const simBtn = document.getElementById("simBtn");
 simBtn.addEventListener("click", () => {
   simOn = !simOn;
-  simBtn.textContent = "模擬模式：" + (simOn ? "開" : "關");
+  simBtn.textContent = "示範數據（模擬）：" + (simOn ? "開" : "關");
   simBtn.classList.toggle("active", simOn);
   if(simOn){ stopMqtt(); startSim(); }
   else { stopSim(); startMqtt(); }
@@ -499,7 +506,7 @@ applyTheme(window.matchMedia &&
 // 「幾秒前」每 10 秒刷新一次
 setInterval(() => { if(devices.size) render(); }, 10000);
 
-/* 預設模擬模式開啟 */
+/* 硬體未製作：預設開啟示範數據（模擬） */
 startSim();
 </script>
 </body>
