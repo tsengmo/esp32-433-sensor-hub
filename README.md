@@ -8,10 +8,12 @@ ESP32 + CC1101 接收 433MHz 現成無線感測器（溫濕度、門窗、漏水
 > dashboard 預設顯示的裝置卡片與數值皆為模擬示範，非真實量測；
 > 關閉示範數據（模擬）後才會連線 MQTT 等待真實 hub 上報。
 
+## 線上儀表板
+- https://tsengmo.github.io/esp32-433-sensor-hub/ （自動轉到 `dashboard/`；硬體未製作，預設示範數據並明確標示）
+
 ## 下載
-- 最新版：https://github.com/tsengmo/esp32-433-sensor-hub/releases/latest
-- 所有版本：https://github.com/tsengmo/esp32-433-sensor-hub/releases
-- Release 附 SHA256SUMS.txt，PowerShell `Get-FileHash <檔案>` 比對
+- 目前尚無 Release，也沒有 APK / EXE；韌體與 dashboard 原始碼都在本 repo。
+- 之後若發布 Release，會附 SHA256SUMS.txt 供 PowerShell `Get-FileHash <檔案>` 比對。
 
 ## 驗證狀態（誠實版）
 
@@ -74,7 +76,7 @@ ESP32 + CC1101 接收 433MHz 現成無線感測器（溫濕度、門窗、漏水
    WiFiManager、PubSubClient，選 ESP32 開發板燒錄。
 3. 連 AP「433Hub-Setup」配網（或改本機副本的佔位符寫死，
    勿 commit 真實密碼）。
-4. 瀏覽器開 `dashboard/index.html`（預設為示範數據，頁面頂部有「硬體未製作，目前為示範數據」標示），關閉示範數據（模擬）即連真實 broker。
+4. 瀏覽器開線上儀表板 https://tsengmo.github.io/esp32-433-sensor-hub/ 或本機 `dashboard/index.html`（預設為示範數據，頁面頂部有「硬體未製作，目前為示範數據」標示），關閉示範數據（模擬）即連真實 broker。
 
 ## 授權
 MIT，見 LICENSE。
